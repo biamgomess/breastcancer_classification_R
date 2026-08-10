@@ -1,0 +1,443 @@
+---
+title: "Breast Cancer Diagnostic Classification in R"
+subtitle: "Exploratory analysis, explainable modeling and diagnostic performance"
+author: "Beatriz Martins Gomes Silva"
+format:
+  html:
+    css: assets/styles.css
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: show
+    code-tools: true
+    df-print: paged
+execute:
+  warning: false
+  message: false
+---
+
+> **Educational use only.** This analysis demonstrates data-science methods and is not a clinical diagnostic tool.
+
+## 1. Objective
+
+This project presents a reproducible classification workflow using the Breast Cancer Wisconsin (Diagnostic) dataset.
+
+The analysis is designed to:
+
+- inspect dataset structure and quality;
+- explore class balance, distributions and correlations;
+- train an interpretable Decision Tree baseline;
+- evaluate the model on a held-out test set;
+- treat **Malignant** as the event of interest when reporting diagnostic metrics;
+- compare the fitted model with a simple rule-based classifier;
+- discuss errors and limitations rather than relying on accuracy alone.
+
+## 2. Setup
+
+```{r}
+library(tidyverse)
+library(janitor)
+library(skimr)
+library(caret)
+library(rsample)
+library(rpart)
+library(rpart.plot)
+library(yardstick)
+library(pROC)
+```
+
+```{r}
+theme_set(
+  theme_minimal(base_size = 13) +
+    theme(
+      plot.title = element_text(face = "bold"),
+      legend.position = "top"
+    )
+)
+```
+
+## 3. Load and clean data
+
+```{r}
+df_raw <- read_csv("data/data.csv", show_col_types = FALSE) |>
+  clean_names()
+
+glimpse(df_raw)
+```
+
+The raw file contains an empty artifact column. It is removed before analysis.
+
+```{r}
+df <- df_raw |>
+  select(-any_of("unnamed_32")) |>
+  mutate(
+    diagnosis = factor(
+      diagnosis,
+      levels = c("B", "M"),
+      labels = c("Benign", "Malignant")
+    )
+  )
+
+skim(df)
+```
+
+### 3.1 Data quality
+
+```{r}
+tibble(
+  observations = nrow(df),
+  columns_after_cleaning = ncol(df),
+  missing_values = sum(is.na(df)),
+  duplicate_rows = sum(duplicated(df))
+)
+```
+
+## 4. Exploratory Data Analysis
+
+### 4.1 Class balance
+
+```{r}
+class_balance <- df |>
+  count(diagnosis) |>
+  mutate(percent = n / sum(n))
+
+class_balance
+```
+
+```{r}
+class_balance |>
+  ggplot(aes(diagnosis, n, fill = diagnosis)) +
+  geom_col(width = 0.65, show.legend = FALSE) +
+  geom_text(aes(label = scales::percent(percent, accuracy = 0.1)),
+            vjust = -0.5) +
+  labs(
+    title = "Class balance",
+    subtitle = "Benign and malignant observations",
+    x = NULL,
+    y = "Number of samples"
+  )
+```
+
+### 4.2 Feature distributions
+
+```{r}
+df |>
+  select(diagnosis, radius_mean, perimeter_mean, area_mean) |>
+  pivot_longer(
+    cols = c(radius_mean, perimeter_mean, area_mean),
+    names_to = "feature",
+    values_to = "value"
+  ) |>
+  ggplot(aes(value, fill = diagnosis)) +
+  geom_histogram(bins = 30, alpha = 0.55, position = "identity") +
+  facet_wrap(~feature, scales = "free", ncol = 1) +
+  labs(
+    title = "Selected feature distributions",
+    subtitle = "Three geometric variables used by the baseline model",
+    x = NULL,
+    y = "Count",
+    fill = "Diagnosis"
+  )
+```
+
+### 4.3 Group summaries
+
+```{r}
+df |>
+  group_by(diagnosis) |>
+  summarise(
+    across(
+      c(radius_mean, perimeter_mean, area_mean),
+      list(mean = mean, median = median),
+      .names = "{.col}_{.fn}"
+    ),
+    .groups = "drop"
+  )
+```
+
+### 4.4 Correlation structure
+
+```{r, fig.width=12, fig.height=9}
+vars_heatmap <- c(
+  "radius_mean", "perimeter_mean", "area_mean",
+  "texture_mean", "smoothness_mean", "compactness_mean",
+  "concavity_mean", "concave_points_mean", "symmetry_mean",
+  "fractal_dimension_mean", "radius_worst", "area_worst"
+)
+
+corr <- df |>
+  select(any_of(vars_heatmap)) |>
+  cor(use = "pairwise.complete.obs")
+
+corr_long <- as.data.frame(as.table(corr)) |>
+  rename(var1 = Var1, var2 = Var2, correlation = Freq)
+
+corr_long |>
+  ggplot(aes(var1, var2, fill = correlation)) +
+  geom_tile() +
+  coord_equal() +
+  scale_fill_gradient2(
+    low = "navy",
+    mid = "white",
+    high = "firebrick",
+    midpoint = 0,
+    limits = c(-1, 1),
+    name = "Pearson r"
+  ) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    panel.grid = element_blank()
+  ) +
+  labs(
+    title = "Correlation heatmap",
+    subtitle = "Selected diagnostic features",
+    x = NULL,
+    y = NULL
+  )
+```
+
+The three geometric predictors used by the baseline model are strongly related. That makes the model easy to explain, but it also means the predictors contain overlapping information.
+
+## 5. Modeling
+
+### 5.1 Stratified train-test split
+
+```{r}
+set.seed(42)
+
+split <- initial_split(df, prop = 0.7, strata = diagnosis)
+train <- training(split)
+test  <- testing(split)
+
+bind_rows(
+  train |> count(diagnosis) |> mutate(set = "Training"),
+  test  |> count(diagnosis) |> mutate(set = "Test")
+) |>
+  select(set, diagnosis, n)
+```
+
+### 5.2 Three-feature Decision Tree
+
+The baseline model uses:
+
+- `radius_mean`
+- `perimeter_mean`
+- `area_mean`
+
+This deliberately compact feature set prioritizes interpretability.
+
+```{r}
+train_3 <- train |>
+  select(diagnosis, radius_mean, perimeter_mean, area_mean)
+
+test_3 <- test |>
+  select(diagnosis, radius_mean, perimeter_mean, area_mean)
+```
+
+```{r}
+set.seed(42)
+
+ctrl <- trainControl(
+  method = "cv",
+  number = 10,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary
+)
+
+dt3 <- caret::train(
+  diagnosis ~ .,
+  data = train_3,
+  method = "rpart2",
+  tuneLength = 20,
+  trControl = ctrl,
+  metric = "ROC"
+)
+
+dt3
+```
+
+```{r}
+rpart.plot(
+  dt3$finalModel,
+  cex = 0.85,
+  extra = 104,
+  type = 1
+)
+```
+
+## 6. Test-set Evaluation
+
+### 6.1 Predictions
+
+```{r}
+pred_class <- predict(dt3, newdata = test_3)
+pred_prob <- predict(dt3, newdata = test_3, type = "prob")[, "Malignant"]
+
+results <- tibble(
+  truth = test_3$diagnosis,
+  pred = pred_class,
+  prob_malignant = pred_prob
+)
+```
+
+### 6.2 Confusion matrix
+
+```{r}
+cm <- conf_mat(results, truth = truth, estimate = pred)
+cm
+```
+
+```{r}
+autoplot(cm, type = "heatmap") +
+  labs(title = "Decision Tree confusion matrix")
+```
+
+### 6.3 Classification metrics
+
+`diagnosis` is stored with `Benign` as the first factor level, so `event_level = "second"` is explicitly used below to ensure that **Malignant is the positive class**.
+
+```{r}
+classification_metrics <- bind_rows(
+  accuracy(results, truth = truth, estimate = pred),
+  sens(results, truth = truth, estimate = pred, event_level = "second"),
+  spec(results, truth = truth, estimate = pred, event_level = "second"),
+  precision(results, truth = truth, estimate = pred, event_level = "second"),
+  recall(results, truth = truth, estimate = pred, event_level = "second"),
+  f_meas(results, truth = truth, estimate = pred, event_level = "second")
+)
+
+classification_metrics
+```
+
+### 6.4 ROC curve and AUC
+
+```{r}
+roc_tbl <- roc_curve(
+  results,
+  truth = truth,
+  prob_malignant,
+  event_level = "second"
+)
+
+roc_tbl |>
+  autoplot() +
+  labs(title = "ROC curve — Decision Tree")
+```
+
+```{r}
+roc_auc(
+  results,
+  truth = truth,
+  prob_malignant,
+  event_level = "second"
+)
+```
+
+### 6.5 Error analysis
+
+```{r}
+error_summary <- results |>
+  mutate(
+    error_type = case_when(
+      truth == "Malignant" & pred == "Benign" ~ "False negative",
+      truth == "Benign" & pred == "Malignant" ~ "False positive",
+      TRUE ~ "Correct"
+    )
+  ) |>
+  count(error_type)
+
+error_summary
+```
+
+False negatives deserve particular attention in this educational diagnostic setting because they correspond to malignant observations predicted as benign.
+
+## 7. Rule-Based Classifier
+
+The original coursework-inspired rules are retained as a transparent baseline:
+
+- If `radius_mean > 15` → Malignant
+- Else if `perimeter_mean > 100` → Malignant
+- Else if `area_mean > 750` → Malignant
+- Else → Benign
+
+```{r}
+rule_predict <- function(radius_mean, perimeter_mean, area_mean) {
+  if (radius_mean > 15) return("Malignant")
+  if (perimeter_mean > 100) return("Malignant")
+  if (area_mean > 750) return("Malignant")
+  return("Benign")
+}
+
+rule_pred <- pmap_chr(
+  test_3 |> select(radius_mean, perimeter_mean, area_mean),
+  rule_predict
+)
+
+rule_results <- tibble(
+  truth = test_3$diagnosis,
+  pred = factor(rule_pred, levels = levels(test_3$diagnosis))
+)
+```
+
+```{r}
+rule_cm <- conf_mat(rule_results, truth = truth, estimate = pred)
+rule_cm
+```
+
+```{r}
+rule_metrics <- bind_rows(
+  accuracy(rule_results, truth = truth, estimate = pred),
+  sens(rule_results, truth = truth, estimate = pred, event_level = "second"),
+  spec(rule_results, truth = truth, estimate = pred, event_level = "second"),
+  precision(rule_results, truth = truth, estimate = pred, event_level = "second"),
+  f_meas(rule_results, truth = truth, estimate = pred, event_level = "second")
+)
+
+rule_metrics
+```
+
+## 8. Interpretation
+
+The original held-out test results show that the fitted Decision Tree achieves reasonable discrimination while remaining easy to explain.
+
+However, accuracy alone does not capture the relevant error trade-off.
+
+For the original test split:
+
+- the Decision Tree correctly identifies 49 of 64 malignant observations;
+- 15 malignant observations are predicted as benign;
+- the rule-based model has slightly higher accuracy but lower malignant sensitivity.
+
+This illustrates a central lesson in classification: the most appropriate metric depends on the cost of different errors.
+
+## 9. Limitations
+
+- The dataset is relatively small.
+- The main model intentionally uses only three correlated features.
+- Results depend on one held-out split, even though cross-validation is used for tuning.
+- Threshold calibration is not performed.
+- No external clinical validation is included.
+- The analysis is educational and must not be used for patient diagnosis.
+
+## 10. Next Steps
+
+Possible extensions include:
+
+- repeated or nested cross-validation;
+- logistic regression;
+- Random Forest or gradient boosting;
+- probability calibration;
+- threshold optimization;
+- confidence intervals for diagnostic metrics;
+- feature importance and explainability;
+- external validation.
+
+## 11. Reproducibility
+
+```{r}
+sessionInfo()
+```
+
+## 12. Dataset Citation
+
+Wolberg, W., Mangasarian, O., Street, N., & Street, W. (1993). *Breast Cancer Wisconsin (Diagnostic)* [Dataset]. UCI Machine Learning Repository. DOI: 10.24432/C5DW2B.

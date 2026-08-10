@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this repository, please cite the project and the original UCI dataset."
+title: "Breast Cancer Diagnostic Classification in R"
+type: software
+authors:
+  - family-names: "Martins Gomes Silva"
+    given-names: "Beatriz"
+year: 2026
+license: MIT
+keywords:
+  - R
+  - data science
+  - machine learning
+  - classification
+  - decision tree
+  - breast cancer

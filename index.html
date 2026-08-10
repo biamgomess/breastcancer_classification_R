@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Breast Cancer Diagnostic Classification in R</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; line-height: 1.6; }
+    main { max-width: 980px; margin: 0 auto; padding: 48px 24px 80px; }
+    h1 { font-size: clamp(2rem,5vw,3.5rem); line-height: 1.1; margin-bottom: .4rem; }
+    h2 { margin-top: 3rem; }
+    .subtitle { font-size: 1.15rem; opacity: .75; max-width: 760px; }
+    .notice { border-left: 4px solid currentColor; padding: .75rem 1rem; margin: 2rem 0; opacity: .8; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 12px; margin: 2rem 0; }
+    .metric { border: 1px solid rgba(128,128,128,.35); border-radius: 12px; padding: 16px; }
+    .metric strong { display: block; font-size: 1.8rem; }
+    img { width: 100%; height: auto; border-radius: 12px; border: 1px solid rgba(128,128,128,.25); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(300px,1fr)); gap: 20px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 10px; border-bottom: 1px solid rgba(128,128,128,.25); text-align: left; }
+    a { color: inherit; }
+    code { background: rgba(128,128,128,.12); padding: .1rem .3rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Breast Cancer Diagnostic Classification in R</h1>
+  <p class="subtitle">Exploratory data analysis, explainable Decision Tree modeling, cross-validation, ROC analysis and error interpretation using the Breast Cancer Wisconsin (Diagnostic) dataset.</p>
+
+  <div class="notice"><strong>Educational portfolio project.</strong> This analysis demonstrates data-science methodology and is not a clinical diagnostic tool.</div>
+
+  <section class="metrics">
+    <div class="metric"><span>Observations</span><strong>569</strong></div>
+    <div class="metric"><span>Accuracy</span><strong>85.96 %</strong></div>
+    <div class="metric"><span>Malignant sensitivity</span><strong>76.56 %</strong></div>
+    <div class="metric"><span>ROC-AUC</span><strong>0.8862</strong></div>
+  </section>
+
+  <h2>Exploratory analysis</h2>
+  <div class="grid">
+    <figure><img src="assets/images/class-balance.png" alt="Class balance chart"><figcaption>Class distribution</figcaption></figure>
+    <figure><img src="assets/images/radius-distribution.png" alt="Mean radius distribution by diagnosis"><figcaption>Mean radius distribution</figcaption></figure>
+  </div>
+
+  <h2>Model evaluation</h2>
+  <div class="grid">
+    <figure><img src="assets/images/confusion-matrix.png" alt="Decision tree confusion matrix"><figcaption>Held-out test confusion matrix</figcaption></figure>
+    <figure><img src="assets/images/correlation-heatmap.png" alt="Correlation heatmap"><figcaption>Selected feature correlations</figcaption></figure>
+  </div>
+
+  <h2>Verified baseline metrics</h2>
+  <table>
+    <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>Accuracy</td><td>85.96 %</td></tr>
+      <tr><td>Sensitivity — Malignant</td><td>76.56 %</td></tr>
+      <tr><td>Specificity — Malignant</td><td>91.59 %</td></tr>
+      <tr><td>Precision — Malignant</td><td>84.48 %</td></tr>
+      <tr><td>F1-score — Malignant</td><td>80.33 %</td></tr>
+      <tr><td>ROC-AUC</td><td>0.8862</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Reproducible R analysis</h2>
+  <p>The full analysis is available in <code>report.qmd</code>. Install the dependencies with <code>source("install_packages.R")</code> and render the report with <code>quarto render report.qmd</code>.</p>
+
+  <h2>Dataset</h2>
+  <p>Breast Cancer Wisconsin (Diagnostic), UCI Machine Learning Repository, DOI 10.24432/C5DW2B. The dataset is licensed under CC BY 4.0.</p>
+</main>
+</body>
+</html>
